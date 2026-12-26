@@ -30,9 +30,9 @@
 #define MEM_ALIGNMENT               8
 #define MEM_SIZE                    (256 * 1024)
 #define MEMP_NUM_PBUF               64
-#define MEMP_NUM_UDP_PCB            8
+#define MEMP_NUM_UDP_PCB            10
 #define MEMP_NUM_TCP_PCB            16
-#define MEMP_NUM_TCP_PCB_LISTEN     4
+#define MEMP_NUM_TCP_PCB_LISTEN     6
 #define MEMP_NUM_TCP_SEG            128
 #define MEMP_NUM_SYS_TIMEOUT        16
 #define PBUF_POOL_SIZE              96

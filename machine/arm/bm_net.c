@@ -40,6 +40,12 @@ extern int  bm_osd_sd_ok(void);
 extern int  bm_osd_lang_en(void);
 extern const char *bm_hd_unit_path(int u);
 extern const char *bm_flp_path(int drive);
+extern const char *bm_flp_drive_name(int drive);
+extern int  bm_osd_nfloppy_boot(void);
+extern int  bm_flp_trylock(void);
+extern void bm_flp_unlock(void);
+extern int  bm_flp_insert_locked(const char *path, int drive);
+extern int  bm_flp_eject_locked(int drive);
 
 /* ---- lwIP's needs ----------------------------------------------------------- */
 
@@ -203,6 +209,8 @@ static int sntp_on, mdns_on;
 extern void bm_netsvc_start(void);           /* bm_netsvc.c: SMB, WS-Discovery, LLMNR */
 extern void bm_netsvc_addr(void);
 extern void bm_netsvc_poll(void);
+extern void bm_fleet_start(void);            /* bm_fleet.c: disks from the Gotek touchscreen */
+extern void bm_fleet_poll(void);
 
 static void devinfo_txt(struct mdns_service *s, void *u)
 {
@@ -255,6 +263,7 @@ static void link_apply(int up)
             netbiosns_init();
             http_start();
             bm_netsvc_start();
+            bm_fleet_start();
         }
         netif_set_up(&nif);
         netif_set_link_up(&nif);
@@ -375,16 +384,17 @@ static const char page_html[] =
 "td.r{text-align:right;white-space:nowrap}a{color:#0055aa}button.x{background:none;border:0;color:#c00;cursor:pointer;font:inherit}"
 "#drop{border:3px dashed #fff;padding:18px;text-align:center;margin:12px 0;cursor:pointer}#drop.over{background:#3377cc}"
 ".bar{height:10px;background:#fff;margin-top:6px}.bar div{height:10px;background:#ff8800;width:0}"
+"#drv{margin:0 0 12px}#drv button,button.d{background:#ff8800;color:#fff;border:0;padding:3px 9px;margin:0 6px 4px 0;cursor:pointer;font:inherit}"
 "#msg{min-height:1.4em;margin:6px 0;color:#ffd08a}small{color:#cfe0f3}"
 "</style></head><body><header><b>Pi4000</b> &nbsp; <span id=\"t0\"></span></header><main>"
-"<div class=\"tabs\" id=\"tabs\"></div><div id=\"path\"></div>"
+"<div id=\"drv\"></div><div class=\"tabs\" id=\"tabs\"></div><div id=\"path\"></div>"
 "<div id=\"drop\"><span id=\"t1\"></span><input type=\"file\" id=\"fi\" multiple style=\"display:none\"><div class=\"bar\"><div id=\"bar\"></div></div></div>"
 "<div id=\"msg\"></div><p><button id=\"mk\"></button> <small id=\"free\"></small></p>"
 "<table><thead><tr><th id=\"h1\"></th><th id=\"h2\"></th><th></th></tr></thead><tbody id=\"list\"></tbody></table>"
 "</main><script>"
 "var en=false,root='adf',dir='adf';"
-"var T={de:['Dateien auf der SD-Karte','Dateien hierher ziehen oder hier klicken','Name','Gr\xC3\xB6" "\xC3\x9F" "e','Neuer Ordner','Ordnername:','frei','l\xC3\xB6" "schen','Wirklich l\xC3\xB6" "schen: ','hochgeladen','Fehler: ','wird vom Amiga benutzt','Kickstart-ROMs','Disketten','Festplatten-Images','Festplatten-Ordner','Einstellungen','CD-Abbilder','Screenshots'],"
-"en:['Files on the SD card','Drop files here or click','Name','Size','New folder','Folder name:','free','delete','Really delete: ','uploaded','Error: ','in use by the Amiga','Kickstart ROMs','Floppies','Hard disk images','Hard disk folders','Settings','CD images','Screenshots']};"
+"var T={de:['Dateien auf der SD-Karte','Dateien hierher ziehen oder hier klicken','Name','Gr\xC3\xB6" "\xC3\x9F" "e','Neuer Ordner','Ordnername:','frei','l\xC3\xB6" "schen','Wirklich l\xC3\xB6" "schen: ','hochgeladen','Fehler: ','wird vom Amiga benutzt','Kickstart-ROMs','Disketten','Festplatten-Images','Festplatten-Ordner','Einstellungen','CD-Abbilder','Screenshots','leer','auswerfen','Amiga zur\xC3\xBC" "cksetzen','Den Amiga jetzt zur\xC3\xBC" "cksetzen?'],"
+"en:['Files on the SD card','Drop files here or click','Name','Size','New folder','Folder name:','free','delete','Really delete: ','uploaded','Error: ','in use by the Amiga','Kickstart ROMs','Floppies','Hard disk images','Hard disk folders','Settings','CD images','Screenshots','empty','eject','Reset the Amiga','Reset the Amiga now?']};"
 "function t(i){return T[en?'en':'de'][i]}"
 "function sz(n){return n>=1073741824?(n/1073741824).toFixed(2)+' GB':n>=1048576?(n/1048576).toFixed(1)+' MB':n>=1024?Math.round(n/1024)+' KB':n+' B'}"
 "function q(s){return encodeURIComponent(s)}"
@@ -396,11 +406,19 @@ static const char page_html[] =
 "document.getElementById('path').innerHTML='amiga / '+h;"
 "var b='';j.files.sort(function(a,c){return (c.d-a.d)||a.n.localeCompare(c.n)});j.files.forEach(function(f){if(f.n[0]=='.'||f.n=='_info.txt')return;var full=dir+'/'+f.n;"
 "b+='<tr><td>'+(f.d?'&#128193; <a href=\"#\" onclick=\"go(root,this.dataset.p);return false\" data-p=\"'+full.replace(/\"/g,'&quot;')+'\">'+esc(f.n)+'</a>':'<a href=\"/api/get?path='+q(full)+'\">'+esc(f.n)+'</a>')+'</td><td class=\"r\">'+(f.d?'':sz(f.s))+'</td>'"
-"+'<td class=\"r\"><button class=\"x\" data-p=\"'+full.replace(/\"/g,'&quot;')+'\" onclick=\"del(this.dataset.p)\">'+t(7)+'</button></td></tr>'});"
+"+'<td class=\"r\">'+dfs(full)+'<button class=\"x\" data-p=\"'+full.replace(/\"/g,'&quot;')+'\" onclick=\"del(this.dataset.p)\">'+t(7)+'</button></td></tr>'});"
 "document.getElementById('list').innerHTML=b;document.getElementById('free').textContent=j.free?sz(j.free)+' '+t(6):''})}"
 "function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}"
 "function del(p){if(!confirm(t(8)+p))return;fetch('/api/del?path='+q(p),{method:'POST'}).then(function(r){return r.text()}).then(function(s){if(s!='ok')msg(t(10)+s);load()})}"
 "document.getElementById('mk').onclick=function(){var n=prompt(t(5));if(!n)return;fetch('/api/mkdir?path='+q(dir+'/'+n),{method:'POST'}).then(function(r){return r.text()}).then(function(s){if(s!='ok')msg(t(10)+s);load()})};"
+"var nd=0;"
+"function post(u){return fetch(u,{method:'POST'}).then(function(r){return r.text()}).then(function(s){msg(s=='ok'?'':t(10)+s);drv()})}"
+"function drv(){return fetch('/api/info').then(function(r){return r.json()}).then(function(j){var h='',n=j.df.length;j.df.forEach(function(s,i){"
+"h+='<div>DF'+i+': '+(s?esc(s)+' <button onclick=\"post(\\'/api/eject?drive='+i+'\\')\">'+t(20)+'</button>':t(19))+'</div>'});"
+"document.getElementById('drv').innerHTML=h+'<button onclick=\"if(confirm(t(22)))post(\\'/api/reset\\')\">'+t(21)+'</button>';if(n!=nd){nd=n;load()}})}"
+"function ins(p,d){msg('DF'+d+' ...');post('/api/insert?drive='+d+'&path='+q(p))}"
+"function dfs(p){var h='';if(/\\.adf$/i.test(p))for(var i=0;i<nd;i++)h+='<button class=\"d\" data-p=\"'+p.replace(/\"/g,'&quot;')+'\" onclick=\"ins(this.dataset.p,'+i+')\">DF'+i+'</button>';return h}"
+"setInterval(function(){if(!busy&&!document.hidden)drv()},5000);"
 "var queue=[],busy=false;"
 "function up(){if(busy||!queue.length)return;busy=true;var f=queue.shift(),x=new XMLHttpRequest();"
 "x.open('PUT','/api/up?path='+q(dir+'/'+f.name));x.upload.onprogress=function(e){document.getElementById('bar').style.width=(e.loaded*100/e.total)+'%';msg(f.name+' '+Math.round(e.loaded*100/e.total)+'%')};"
@@ -410,7 +428,7 @@ static const char page_html[] =
 "var d=document.getElementById('drop'),fi=document.getElementById('fi');d.onclick=function(){fi.click()};fi.onchange=function(){add(fi.files);fi.value=''};"
 "d.ondragover=function(e){e.preventDefault();d.className='over'};d.ondragleave=function(){d.className=''};"
 "d.ondrop=function(e){e.preventDefault();d.className='';add(e.dataTransfer.files)};"
-"fetch('/api/info').then(function(r){return r.json()}).then(function(j){en=j.en;['t0','t1','h1','h2','mk'].forEach(function(id,i){document.getElementById(id).textContent=t([0,1,2,3,4][i])});tabs();load()});"
+"fetch('/api/info').then(function(r){return r.json()}).then(function(j){en=j.en;['t0','t1','h1','h2','mk'].forEach(function(id,i){document.getElementById(id).textContent=t([0,1,2,3,4][i])});tabs();load();drv()});"
 "</script></body></html>";
 
 static uint32_t moved_kb;
@@ -642,22 +660,24 @@ static void jput(jb_t *j, const char *s, int len)
     memcpy(j->b + j->n, s, (uint32_t)len);
     j->n += (uint32_t)len;
 }
+static void jstr(jb_t *j, const char *s)                     /* Latin-1 on the card -> UTF-8, for a JSON string */
+{
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        char e[2] = { '\\', *s };
+        if (c == '"' || c == '\\') jput(j, e, 2);
+        else if (c < 32) jput(j, " ", 1);
+        else if (c >= 0x80) { e[0] = (char)(0xc0 | (c >> 6)); e[1] = (char)(0x80 | (c & 0x3f)); jput(j, e, 2); }
+        else jput(j, s, 1);
+    }
+}
 static int list_cb(const bm_file_t *f, void *ctx)
 {
     jb_t *j = ctx;
     if (!strcmp(f->name, ".") || !strcmp(f->name, "..")) return 0;
     jput(j, j->first ? "{\"n\":\"" : ",{\"n\":\"", -1);
     j->first = 0;
-    for (const char *s = f->name; *s; s++) {
-        if (*s == '"' || *s == '\\') { char e[2] = { '\\', *s }; jput(j, e, 2); }
-        else if ((unsigned char)*s < 32) jput(j, " ", 1);
-        else if ((unsigned char)*s >= 0x80) {               /* Latin-1 on the card -> UTF-8 */
-            unsigned char c = (unsigned char)*s;
-            char e[2] = { (char)(0xc0 | (c >> 6)), (char)(0x80 | (c & 0x3f)) };
-            jput(j, e, 2);
-        }
-        else jput(j, s, 1);
-    }
+    jstr(j, f->name);
     char num[40];
     uint64_t v = f->is_dir ? 0 : f->size;
     int k = 0; char t[24];
@@ -682,8 +702,37 @@ static void handle_request(hc_t *c)
         return;
     }
     if (!strcmp(c->method, "GET") && !strncmp(t, "/api/info", 9)) {
-        const char *s = bm_osd_lang_en() ? "{\"en\":true}" : "{\"en\":false}";
-        reply(c, 200, "application/json", s, (uint32_t)strlen(s), 0);
+        char s[900];                                         /* the language, and what is in the drives */
+        jb_t j = { s, 0, sizeof s, 1 };
+        jput(&j, bm_osd_lang_en() ? "{\"en\":true,\"df\":[" : "{\"en\":false,\"df\":[", -1);
+        for (int d = 0; d < bm_osd_nfloppy_boot() && d < 4; d++) {
+            jput(&j, d ? ",\"" : "\"", -1);
+            jstr(&j, bm_flp_drive_name(d));
+            jput(&j, "\"", 1);
+        }
+        jput(&j, "]}", 2);
+        reply(c, 200, "application/json", j.b, j.n, 0);
+        return;
+    }
+    /* a disk into a drive (path=adf/...), out of it, and the Amiga's reset. Not
+       under /api/disk: a Gotek screen sends its drives /api/disk/wp there */
+    if (!strcmp(c->method, "POST") && (!strncmp(t, "/api/insert?", 12) || !strncmp(t, "/api/eject?", 11))) {
+        char dn[4];
+        if (query(t, "drive", dn, sizeof dn) || dn[0] < '0' || dn[0] - '0' >= bm_osd_nfloppy_boot() || dn[1]) { reply_text(c, 403, "drive"); return; }
+        int out = t[5] == 'e', d = dn[0] - '0';
+        if (!out && (query(t, "path", arg, sizeof arg) || safe_path(arg, path, sizeof path) || strncmp(path, "amiga/adf/", 10))) { reply_text(c, 403, "path"); return; }
+        if (!out) for (int k = 0; k < 4; k++) if (k != d && ieq(bm_flp_path(k), path)) { reply_text(c, 409, bm_osd_lang_en() ? "in another drive" : "in einem anderen Laufwerk"); return; }
+        if (!bm_flp_trylock()) { reply_text(c, 409, bm_osd_lang_en() ? "in use by the Amiga" : "wird vom Amiga benutzt"); return; }
+        int rc = out ? bm_flp_eject_locked(d) : bm_flp_insert_locked(path, d);
+        bm_flp_unlock();
+        if (rc == 1) reply_text(c, 200, "ok");
+        else reply_text(c, 500, rc == -2 ? (bm_osd_lang_en() ? "not an ADF, or unsaved" : "kein ADF oder ungespeichert") : "error");
+        return;
+    }
+    if (!strcmp(c->method, "POST") && !strcmp(t, "/api/reset")) {
+        extern void frf_vcia_guest_soft_reset_request(void);
+        frf_vcia_guest_soft_reset_request();
+        reply_text(c, 200, "ok");
         return;
     }
     if (!strcmp(c->method, "GET") && !strncmp(t, "/api/list", 9)) {
@@ -950,4 +999,5 @@ void bm_net_service(void)
     static uint32_t tt;
     if (t - tt >= 5) { tt = t; sys_check_timeouts(); }
     bm_netsvc_poll();
+    bm_fleet_poll();
 }

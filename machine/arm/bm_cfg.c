@@ -1491,6 +1491,14 @@ int  bm_flp_up(void)
     return bm_flp_list();
 }
 
+/* The menu runs where the Amiga's keyboard is served, the network (bm_net.c,
+   bm_fleet.c) on core 2: one of them at a time has the drives and flp_buf.
+   The network only tries. */
+static volatile uint32_t flp_owner;
+int  bm_flp_trylock(void) { return !__atomic_exchange_n(&flp_owner, 1u, __ATOMIC_ACQUIRE); }
+void bm_flp_unlock(void)  { __atomic_store_n(&flp_owner, 0u, __ATOMIC_RELEASE); }
+static void flp_lock(void) { while (!bm_flp_trylock()) __asm__ volatile("yield"); }
+
 static int load_adf(const char *path, int drive, int shared)
 {
     extern int aga_disk_insert_image(int, const uint8_t *, uint32_t);
@@ -1563,7 +1571,7 @@ static void block_sum(uint8_t *b, int at)        /* the long at 'at' makes the b
     for (int i = 0; i < 512; i += 4) sum += get32(b + i);
     put32(b + at, (uint32_t)-sum);
 }
-int bm_flp_new_blank(void)
+static int flp_new_blank(void)
 {
     if (!sd_ok || !flp_buf || flp_hdf) return -1;
     uint8_t *d = flp_buf;
@@ -1612,6 +1620,7 @@ int bm_flp_new_blank(void)
     for (int i = 0; i < nflp; i++) if (ieq(flp[i].name, name)) return i;
     return -5;
 }
+int bm_flp_new_blank(void) { flp_lock(); int r = flp_new_blank(); bm_flp_unlock(); return r; }
 
 /* Pi4000, F11 > Laufwerke > Neue Festplatte: an empty .hdf in amiga/hdf
    (NeuN.hdf), zeros, 8 MB a round on core 2 so nothing stands still for
@@ -1720,6 +1729,17 @@ static void flp_remember(int drive)
         kprintf("[BM-CFG] %s: %s = %s\n", c->file, k, want[0] ? want : "(leer)");
 }
 
+/* path: "amiga/adf/..."; 1 = ok. The caller has the lock. */
+int bm_flp_insert_locked(const char *path, int drive)
+{
+    if (!sd_ok || drive < 0 || drive > 3 || strlen(path) >= sizeof drv_path[0]) return -1;
+    bm_adf_flush(drive, 0);                     /* what was written to the old one first */
+    int rc = load_adf(path, drive, 1);
+    flp_remember(drive);
+    return rc;
+}
+int bm_flp_flush_locked(int drive) { return bm_adf_flush(drive, 0); }
+
 int bm_flp_insert(int i, int drive)
 {
     if (drive < 0 || drive > 3 || i < 0 || i >= nflp || flp[i].dir) return -1;
@@ -1727,21 +1747,24 @@ int bm_flp_insert(int i, int drive)
     scopy(p, flp_dir, sizeof p);
     sappend(p, "/", sizeof p);
     sappend(p, flp[i].name, sizeof p);
-    bm_adf_flush(drive, 0);                     /* what was written to the old one first */
-    int rc = load_adf(p, drive, 1);
-    flp_remember(drive);
+    flp_lock();
+    int rc = bm_flp_insert_locked(p, drive);
+    bm_flp_unlock();
     return rc;
 }
 
-void bm_flp_eject(int drive)
+/* 1 = the drive is empty now. The caller has the lock. */
+int bm_flp_eject_locked(int drive)
 {
     extern int aga_disk_command(unsigned cmd);
-    if (drive < 0 || drive > 3) return;
+    if (drive < 0 || drive > 3) return 0;
     bm_adf_flush(drive, 0);
-    aga_disk_command(0xE0u | (unsigned)drive);
+    if (!aga_disk_command(0xE0u | (unsigned)drive)) return 0;   /* written to: it stays, with its file */
     drv_path[drive][0] = 0;
     flp_remember(drive);
+    return 1;
 }
+void bm_flp_eject(int drive) { flp_lock(); bm_flp_eject_locked(drive); bm_flp_unlock(); }
 
 /* v1.28 (bm_net.c): the inserted disk's whole path, "" = none */
 const char *bm_flp_path(int drive)
